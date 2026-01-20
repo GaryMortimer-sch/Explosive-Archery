@@ -1,0 +1,491 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Explosive Archery: Ultra Edition</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #020617;
+            color: #e4e4f7;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+        #gameContainer {
+            position: relative;
+            width: 100%;
+            max-width: 900px;
+        }
+        #gameCanvas {
+            border: 4px solid #1e293b;
+            border-radius: 12px;
+            background: radial-gradient(circle at 50% 50%, #1e1b4b 0%, #020617 100%);
+            box-shadow: 0 0 50px rgba(0, 0, 0, 0.9);
+            touch-action: none;
+            display: block;
+            width: 100%;
+            height: auto;
+            aspect-ratio: 16 / 9;
+        }
+        .container {
+            width: 95vw;
+            max-width: 1000px;
+            padding: 1rem;
+        }
+        .ui-panel {
+            background-color: #0f172a;
+            border-radius: 12px;
+            padding: 1rem 1.5rem;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+            border: 1px solid #1e293b;
+        }
+        .button-reset {
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            cursor: pointer;
+            user-select: none;
+            box-shadow: 0 4px 0 #4f46e5;
+        }
+        .button-reset:hover {
+            background-color: #4f46e5;
+            transform: translateY(-1px);
+        }
+        .button-reset:active {
+            transform: translateY(2px);
+            box-shadow: 0 0px 0 #4f46e5;
+        }
+    </style>
+</head>
+<body>
+
+
+    <div class="container flex flex-col items-center space-y-4">
+        <h1 class="text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-orange-400 via-red-500 to-indigo-400 mb-2 text-center tracking-tighter">
+            ULTRA EXPLOSIVE ARCHERY
+        </h1>
+
+
+        <div id="gameContainer">
+            <canvas id="canvas-overlay" style="position:absolute; top:0; left:0; pointer-events:none; z-index:10;"></canvas>
+            <canvas id="gameCanvas"></canvas>
+        </div>
+
+
+        <div class="ui-panel w-full flex justify-between items-center text-lg">
+            <div class="flex flex-col">
+                <span class="text-xs uppercase text-slate-500 font-bold tracking-widest">Score</span>
+                <p id="scoreDisplay" class="font-bold text-3xl text-orange-500">0</p>
+            </div>
+            <button id="resetButton" class="button-reset bg-indigo-600 text-white font-black py-3 px-8 rounded-xl uppercase italic tracking-wider">
+                Reset Field
+            </button>
+            <p id="messageBox" class="text-indigo-300 font-bold italic opacity-0 transition-all duration-300 transform scale-90">
+                PULL BACK TO FIRE
+            </p>
+        </div>
+    </div>
+
+
+    <script type="module">
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+
+        const GAME_CONFIG = {
+            GRAVITY: 0.12,
+            MAX_POWER: 18,
+            BLOCK_SIZE: 42,
+            INITIAL_BLOCK_COUNT: 12,
+            BOW_X: 0,
+            BOW_Y: 0,
+            SMOKE_COUNT: 40,
+            DEBRIS_COUNT: 25,
+            SPARK_COUNT: 50
+        };
+
+
+        let state = {
+            score: 0,
+            isDrawing: false,
+            isArrowActive: false,
+            arrow: null,
+            blocks: [],
+            particles: [], // sparks/embers
+            smoke: [],
+            debris: [],
+            flashes: [], // Dynamic lights
+            shockwaves: [],
+            stars: [],
+            mouse: { x: 0, y: 0 },
+            shakeTime: 0,
+            shakeIntensity: 0
+        };
+
+
+        function showMessage(text) {
+            const box = document.getElementById('messageBox');
+            box.textContent = text;
+            box.classList.remove('opacity-0', 'scale-90');
+            box.classList.add('opacity-100', 'scale-100');
+            setTimeout(() => {
+                box.classList.add('opacity-0', 'scale-90');
+            }, 1500);
+        }
+
+
+        class Arrow {
+            constructor(x, y) {
+                this.x = x; this.y = y;
+                this.vx = 0; this.vy = 0;
+                this.length = 45; this.angle = 0;
+                this.active = false;
+            }
+            fire(angle, power) {
+                this.active = true;
+                this.vx = power * Math.cos(angle);
+                this.vy = power * Math.sin(angle);
+                state.isArrowActive = true;
+            }
+            update(dt) {
+                if (!this.active) return;
+                this.vy += GAME_CONFIG.GRAVITY * dt;
+                this.x += this.vx * dt;
+                this.y += this.vy * dt;
+                this.angle = Math.atan2(this.vy, this.vx);
+            }
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+                // Body
+                ctx.strokeStyle = '#e2e8f0';
+                ctx.lineWidth = 3;
+                ctx.beginPath(); ctx.moveTo(-this.length, 0); ctx.lineTo(0, 0); ctx.stroke();
+                // Fletching
+                ctx.fillStyle = '#ef4444';
+                ctx.beginPath(); ctx.moveTo(-this.length, 0); ctx.lineTo(-this.length - 8, -6); ctx.lineTo(-this.length - 8, 6); ctx.fill();
+                // Head
+                ctx.fillStyle = '#94a3b8';
+                ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-10, -5); ctx.lineTo(-10, 5); ctx.fill();
+                ctx.restore();
+            }
+        }
+
+
+        class Block {
+            constructor(x, y, color) {
+                this.x = x; this.y = y;
+                this.color = color;
+                this.w = GAME_CONFIG.BLOCK_SIZE;
+                this.h = GAME_CONFIG.BLOCK_SIZE;
+                this.hit = false;
+            }
+            draw() {
+                if (this.hit) return;
+                ctx.save();
+                ctx.fillStyle = this.color;
+                // Bevel effect
+                ctx.fillRect(this.x, this.y, this.w, this.h);
+                ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+                ctx.strokeRect(this.x + 2, this.y + 2, this.w - 4, this.h - 4);
+                ctx.restore();
+            }
+        }
+
+
+        class Debris {
+            constructor(x, y, color) {
+                this.x = x; this.y = y;
+                this.vx = (Math.random() - 0.5) * 15;
+                this.vy = (Math.random() - 0.5) * 15 - 5;
+                this.angle = Math.random() * Math.PI * 2;
+                this.va = (Math.random() - 0.5) * 0.4;
+                this.size = Math.random() * 8 + 4;
+                this.color = color;
+                this.life = 120;
+            }
+            update() {
+                this.vy += GAME_CONFIG.GRAVITY;
+                this.x += this.vx; this.y += this.vy;
+                this.angle += this.va;
+                this.life--;
+            }
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.angle);
+                ctx.fillStyle = this.color;
+                ctx.globalAlpha = Math.min(1, this.life / 20);
+                ctx.fillRect(-this.size/2, -this.size/2, this.size, this.size);
+                ctx.restore();
+            }
+        }
+
+
+        class Smoke {
+            constructor(x, y) {
+                this.x = x; this.y = y;
+                this.vx = (Math.random() - 0.5) * 4;
+                this.vy = -Math.random() * 3 - 1;
+                this.size = Math.random() * 20 + 20;
+                this.life = 100 + Math.random() * 100;
+                this.maxLife = this.life;
+                this.color = Math.random() > 0.5 ? '#64748b' : '#334155';
+            }
+            update() {
+                this.x += this.vx; this.y += this.vy;
+                this.size += 0.4;
+                this.life--;
+            }
+            draw() {
+                const ratio = this.life / this.maxLife;
+                ctx.save();
+                ctx.globalAlpha = ratio * 0.4;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+
+        class Particle { // The "Fire"
+            constructor(x, y) {
+                this.x = x; this.y = y;
+                this.vx = (Math.random() - 0.5) * 25;
+                this.vy = (Math.random() - 0.5) * 25;
+                this.size = Math.random() * 5 + 3;
+                this.life = 60 + Math.random() * 40;
+                this.maxLife = this.life;
+            }
+            update() {
+                this.vx *= 0.96; this.vy *= 0.96;
+                this.vy += 0.05;
+                this.x += this.vx; this.y += this.vy;
+                this.life--;
+            }
+            draw() {
+                const ratio = this.life / this.maxLife;
+                ctx.save();
+                // Color ramp: White -> Yellow -> Red
+                if (ratio > 0.7) ctx.fillStyle = '#ffffff';
+                else if (ratio > 0.4) ctx.fillStyle = '#fbbf24';
+                else ctx.fillStyle = '#ef4444';
+               
+                ctx.shadowBlur = 15 * ratio;
+                ctx.shadowColor = '#f59e0b';
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size * ratio, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+
+        function createExplosion(x, y, blockColor) {
+            state.shakeTime = 40;
+            state.shakeIntensity = 25;
+           
+            // Flash light
+            state.flashes.push({ x, y, life: 15, size: 400 });
+
+
+            // Heat Ring
+            state.shockwaves.push({ x, y, r: 10, life: 30, max: 30 });
+
+
+            // Particles
+            for (let i = 0; i < GAME_CONFIG.SPARK_COUNT; i++) state.particles.push(new Particle(x, y));
+            for (let i = 0; i < GAME_CONFIG.SMOKE_COUNT; i++) state.smoke.push(new Smoke(x, y));
+            for (let i = 0; i < GAME_CONFIG.DEBRIS_COUNT; i++) state.debris.push(new Debris(x, y, blockColor));
+        }
+
+
+        function initBackground() {
+            state.stars = [];
+            for (let i = 0; i < 150; i++) {
+                state.stars.push({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * canvas.height * 0.7,
+                    size: Math.random() * 1.5,
+                    a: Math.random()
+                });
+            }
+        }
+
+
+        function initBlocks() {
+            state.blocks = [];
+            const colors = ['#0ea5e9', '#6366f1', '#a855f7', '#ec4899', '#f43f5e'];
+            const startX = canvas.width * 0.15;
+            const startY = canvas.height * 0.3;
+            for (let r = 0; r < 3; r++) {
+                for (let c = 0; c < 4; c++) {
+                    state.blocks.push(new Block(
+                        startX + c * 65,
+                        startY + r * 65,
+                        colors[(r + c) % colors.length]
+                    ));
+                }
+            }
+        }
+
+
+        function update(dt) {
+            if (state.arrow) {
+                state.arrow.update(dt);
+                const tip = { x: state.arrow.x, y: state.arrow.y };
+                state.blocks.forEach((b, i) => {
+                    if (!b.hit && tip.x > b.x && tip.x < b.x + b.w && tip.y > b.y && tip.y < b.y + b.h) {
+                        b.hit = true;
+                        createExplosion(b.x + b.w/2, b.y + b.h/2, b.color);
+                        state.arrow = null;
+                        state.isArrowActive = false;
+                        state.score += 100;
+                        document.getElementById('scoreDisplay').textContent = state.score;
+                        showMessage("DIRECT HIT!");
+                        state.blocks.splice(i, 1);
+                    }
+                });
+                if (state.arrow && (state.arrow.x < 0 || state.arrow.x > canvas.width || state.arrow.y > canvas.height)) {
+                    state.arrow = null; state.isArrowActive = false;
+                }
+            }
+
+
+            state.particles.forEach(p => p.update());
+            state.particles = state.particles.filter(p => p.life > 0);
+            state.smoke.forEach(s => s.update());
+            state.smoke = state.smoke.filter(s => s.life > 0);
+            state.debris.forEach(d => d.update());
+            state.debris = state.debris.filter(d => d.life > 0);
+            state.flashes.forEach(f => f.life--);
+            state.flashes = state.flashes.filter(f => f.life > 0);
+            state.shockwaves.forEach(s => { s.r += 12; s.life--; });
+            state.shockwaves = state.shockwaves.filter(s => s.life > 0);
+
+
+            if (state.shakeTime > 0) {
+                state.shakeTime--;
+                state.shakeIntensity *= 0.9;
+            }
+           
+            if (state.blocks.length === 0 && !state.isArrowActive && state.particles.length === 0) {
+                initBlocks();
+                showMessage("FIELD REPLENISHED");
+            }
+        }
+
+
+        function draw() {
+            ctx.save();
+            if (state.shakeTime > 0) {
+                ctx.translate((Math.random() - 0.5) * state.shakeIntensity, (Math.random() - 0.5) * state.shakeIntensity);
+            }
+           
+            // Clear
+            ctx.clearRect(-100, -100, canvas.width + 200, canvas.height + 200);
+
+
+            // BG
+            state.stars.forEach(s => {
+                ctx.globalAlpha = s.a;
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(s.x, s.y, s.size, s.size);
+            });
+            ctx.globalAlpha = 1;
+
+
+            // Flash effect
+            state.flashes.forEach(f => {
+                const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.size);
+                grad.addColorStop(0, `rgba(255, 255, 255, ${f.life / 15})`);
+                grad.addColorStop(0.2, `rgba(251, 191, 36, ${f.life / 20})`);
+                grad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+                ctx.fillStyle = grad;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            });
+
+
+            state.blocks.forEach(b => b.draw());
+           
+            // Bow
+            const bx = GAME_CONFIG.BOW_X, by = GAME_CONFIG.BOW_Y;
+            ctx.strokeStyle = '#6366f1'; ctx.lineWidth = 6;
+            ctx.beginPath(); ctx.arc(bx, by, 80, -Math.PI/2, Math.PI/2); ctx.stroke();
+           
+            if (state.isDrawing) {
+                ctx.setLineDash([5, 8]); ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+                const dx = bx - state.mouse.x, dy = by - state.mouse.y;
+                const angle = Math.atan2(-dy, -dx);
+                const power = Math.min(Math.sqrt(dx*dx + dy*dy)/5, GAME_CONFIG.MAX_POWER);
+                ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx + Math.cos(angle)*power*25, by + Math.sin(angle)*power*25); ctx.stroke();
+                ctx.setLineDash([]);
+                // String
+                ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+                ctx.beginPath(); ctx.moveTo(bx, by-80); ctx.lineTo(state.mouse.x, state.mouse.y); ctx.lineTo(bx, by+80); ctx.stroke();
+            }
+
+
+            state.shockwaves.forEach(s => {
+                ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI*2);
+                ctx.strokeStyle = `rgba(255,255,255, ${s.life/s.max * 0.3})`;
+                ctx.lineWidth = 4; ctx.stroke();
+            });
+
+
+            if (state.arrow) state.arrow.draw();
+            state.debris.forEach(d => d.draw());
+            state.smoke.forEach(s => s.draw());
+            state.particles.forEach(p => p.draw());
+
+
+            ctx.restore();
+        }
+
+
+        function loop(t) {
+            update(1); draw(); requestAnimationFrame(loop);
+        }
+
+
+        function resize() {
+            canvas.width = 900; canvas.height = 900 / (16/9);
+            GAME_CONFIG.BOW_X = canvas.width - 60;
+            GAME_CONFIG.BOW_Y = canvas.height / 2;
+            initBackground();
+        }
+
+
+        const getPos = (e) => {
+            const r = canvas.getBoundingClientRect();
+            const x = e.touches ? e.touches[0].clientX : e.clientX;
+            const y = e.touches ? e.touches[0].clientY : e.clientY;
+            return { x: (x - r.left) * (canvas.width / r.width), y: (y - r.top) * (canvas.height / r.height) };
+        };
+
+
+        window.onload = () => {
+            resize(); initBlocks();
+            const down = (e) => { e.preventDefault(); if (state.isArrowActive) return; state.mouse = getPos(e); if (GAME_CONFIG.BOW_X - state.mouse.x > 10) state.isDrawing = true; };
+            const move = (e) => { if (state.isDrawing) state.mouse = getPos(e); };
+            const up = () => { if (!state.isDrawing) return; state.isDrawing = false;
+                const dx = GAME_CONFIG.BOW_X - state.mouse.x, dy = GAME_CONFIG.BOW_Y - state.mouse.y;
+                const power = Math.min(Math.sqrt(dx*dx + dy*dy)/5, GAME_CONFIG.MAX_POWER);
+                if (power > 3) { state.arrow = new Arrow(GAME_CONFIG.BOW_X, GAME_CONFIG.BOW_Y); state.arrow.fire(Math.atan2(-dy, -dx), power); }
+            };
+            canvas.addEventListener('mousedown', down); window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
+            canvas.addEventListener('touchstart', down); window.addEventListener('touchmove', move); window.addEventListener('touchend', up);
+            document.getElementById('resetButton').onclick = () => { state.score = 0; document.getElementById('scoreDisplay').textContent = 0; initBlocks(); };
+            loop(0);
+        };
+    </script>
+</body>
+</html>
